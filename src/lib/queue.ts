@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { findLyrics } from "./lyrics";
+import { publishSoon } from "./publish";
 import { folder, getSong, listSongs, readLyrics, updateSong, writeLyrics } from "./store";
 import type { AlignedCandidate, Candidate, Lyrics } from "./types";
 import { runWorker } from "./worker";
@@ -33,6 +34,7 @@ function enqueue<T>(id: string, task: (signal: AbortSignal) => Promise<T>): Prom
       return await task(abort.signal);
     } finally {
       q.running.delete(id);
+      publishSoon();
     }
   });
   q.tail = run.catch(() => {});

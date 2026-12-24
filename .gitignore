@@ -43,4 +43,5 @@ next-env.d.ts
 # solte a voz
 /data/
 /worker/.venv/
+/bin/
 __pycache__/

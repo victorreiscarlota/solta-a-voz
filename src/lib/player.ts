@@ -1,3 +1,5 @@
+import { lighten } from "./pitch";
+
 const STEMS = ["instrumental", "vocals"] as const;
 type Stem = (typeof STEMS)[number];
 type Buffers = Record<Stem, AudioBuffer>;
@@ -28,6 +30,8 @@ export class Player {
   private starting = false;
   private gains?: Record<Stem, GainNode>;
   private buffers?: Buffers;
+  /** Versão leve da voz, para medir o tom: ler o buffer que está tocando faz o Firefox copiá-lo inteiro. */
+  private voice?: ReturnType<typeof lighten>;
   private sources: AudioBufferSourceNode[] = [];
   /** Posição na música quando parado, ou no instante `startedAt` quando tocando */
   private position = 0;
@@ -65,6 +69,7 @@ export class Player {
     const at = this.time;
     this.stopSources();
     this.buffers = { instrumental, vocals };
+    this.voice = lighten(vocals.getChannelData(0), vocals.sampleRate);
     this.duration = instrumental.duration;
     this.position = at;
     if (wasPlaying) this.start();
@@ -77,6 +82,13 @@ export class Player {
     if (!this.playing || !this.ctx) return this.position;
     const elapsed = this.ctx.currentTime - this.startedAt - (this.ctx.outputLatency || 0);
     return Math.min(this.position + Math.max(0, elapsed), this.duration);
+  }
+
+  /** A voz da gravação nos `seconds` segundos antes de `time`, já no tom que está tocando. */
+  voiceAt(time: number, seconds: number) {
+    const { samples, sampleRate } = this.voice!;
+    const end = Math.round(time * sampleRate);
+    return { samples: samples.subarray(Math.max(0, end - Math.round(seconds * sampleRate)), end), sampleRate };
   }
 
   /** Chame de dentro de um clique ou tecla. Falha com uma mensagem para a pessoa se o som não ligar. */
@@ -121,7 +133,7 @@ export class Player {
     this.abort?.abort();
     this.stopSources();
     this.closeSound();
-    this.buffers = undefined;
+    this.buffers = this.voice = undefined;
   }
 
   /**

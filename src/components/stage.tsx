@@ -1,15 +1,19 @@
 "use client";
 
-import { ChevronLeft, Maximize, Minus, Pause, Play, Plus, X } from "lucide-react";
+import { ChevronLeft, Maximize, Mic, Minus, Pause, Play, Plus, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api, clock, sendJson } from "@/lib/api";
 import { useCoverColor } from "@/lib/cover-color";
+import { barHits } from "@/lib/judge";
 import { Player, type Volumes } from "@/lib/player";
+import { recall, remember } from "@/lib/storage";
 import type { Lyrics, Song } from "@/lib/types";
-import { voiceLevels, voiceShape, wordForce } from "@/lib/voice";
+import { useGrade } from "@/lib/use-grade";
+import { barsPath, voiceLevels, voiceShape, wordForce } from "@/lib/voice";
 import LyricsOptions from "./lyrics-options";
 import LyricsView from "./lyrics-view";
+import Result from "./result";
 
 const MAX_KEY = 6;
 /** Barras do desenho da voz; no celular são menos, para não virar um borrão. */
@@ -18,32 +22,28 @@ const ICON = { size: 18, strokeWidth: 1.5, "aria-hidden": true } as const;
 const ICON_BUTTON =
   "grid size-10 shrink-0 place-content-center rounded-lg text-soft transition-colors duration-150 hover:bg-raised hover:text-text disabled:pointer-events-none disabled:opacity-40";
 
-const VOLUMES_KEY = "volumes";
-/** O volume escolhido vale para todas as músicas. No começo, só o instrumental. */
-function savedVolumes(): Volumes {
-  const volumes = { instrumental: 1, vocals: 0 };
-  try {
-    return { ...volumes, ...JSON.parse(localStorage.getItem(VOLUMES_KEY) ?? "{}") };
-  } catch {
-    return volumes; // no servidor, ou com o armazenamento bloqueado
-  }
-}
+/** No começo, só o instrumental. A escolha vale para todas as músicas. */
+const VOLUMES: Volumes = { instrumental: 1, vocals: 0 };
+const NO_MICROPHONE = "off";
 
 const signed = (n: number, digits = 0) => (n > 0 ? "+" : n < 0 ? "−" : "") + Math.abs(n).toFixed(digits).replace(".", ",");
 
-export default function Stage(props: { song: Song; initialLyrics: Lyrics | null }) {
-  const { song } = props;
+/** Em `cloud`, o site publicado, a música não pode ser alterada: o atraso da letra fica guardado em cada aparelho. */
+export default function Stage(props: { song: Song; initialLyrics: Lyrics | null; cloud: boolean }) {
+  const { song, cloud } = props;
   const [names, setNames] = useState({ title: song.title, artist: song.artist });
   const [lyrics, setLyrics] = useState(props.initialLyrics);
-  const [offset, setOffset] = useState(song.offset);
-  const [volumes, setVolumes] = useState(savedVolumes);
+  const [offset, setOffset] = useState(() => (cloud ? recall(`offset:${song.id}`, song.offset) : song.offset));
+  const [volumes, setVolumes] = useState(() => recall("volumes", VOLUMES));
   const [key, setKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
   const [waitingSound, setWaitingSound] = useState(false);
+  const [waitingMic, setWaitingMic] = useState(false);
   const [started, setStarted] = useState(false);
   const [ended, setEnded] = useState(false);
+  const [best, setBest] = useState<number | null>(null);
   const [levels, setLevels] = useState<Float32Array | null>(null);
   const [bars, setBars] = useState(BARS);
   const [panel, setPanel] = useState(false);
@@ -51,6 +51,9 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
   const root = useRef<HTMLDivElement>(null);
   const player = useRef<Player | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const chosen = lyrics?.candidates[lyrics.chosen];
+  const { listening, grade, microphones, microphone, listen, stop, reset } = useGrade(player, playing, chosen?.lines);
 
   const getTime = useCallback(() => player.current?.time ?? 0, []);
 
@@ -63,7 +66,10 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
       setStarted(true);
       setEnded(false);
     };
-    p.onEnd = () => setEnded(true);
+    p.onEnd = () => {
+      setEnded(true);
+      setBest(recall(`best:${song.id}`, null));
+    };
     p.load(0).then(
       (vocals) => {
         if (!vocals) return;
@@ -114,15 +120,29 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
   }, [play]);
 
   const restart = () => {
+    reset();
     player.current?.seek(0);
     void play();
   };
 
+  /** Abre o microfone; devolve se conseguiu. */
+  async function openMicrophone(id: string) {
+    setError(null);
+    setWaitingMic(true);
+    try {
+      await listen(id);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setWaitingMic(false);
+    }
+  }
+
   function changeVolumes(next: Volumes) {
     setVolumes(next);
-    try {
-      localStorage.setItem(VOLUMES_KEY, JSON.stringify(next));
-    } catch {} // sem armazenamento, vale só para esta música
+    remember("volumes", next);
   }
 
   function changeKey(next: number) {
@@ -141,6 +161,7 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
   function changeOffset(next: number) {
     const value = Math.round(next * 10) / 10;
     setOffset(value);
+    if (cloud) return remember(`offset:${song.id}`, value);
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       api(`/api/songs/${song.id}`, sendJson("PATCH", { offset: value })).catch((e: Error) => setError(e.message));
@@ -155,7 +176,7 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const target = e.target as HTMLElement;
-      if (e.ctrlKey || e.metaKey || e.altKey || target.closest("input:not([type=range]), textarea")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || target.closest("input:not([type=range]), textarea, select")) return;
       const p = player.current;
       if (e.code === "Space" && !target.closest("button, a")) toggle();
       else if (e.code === "ArrowLeft" && target.tagName !== "INPUT") p?.seek(p.time - 5);
@@ -188,13 +209,17 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
     };
   }, [playing, panel]);
 
-  const chosen = lyrics?.candidates[lyrics.chosen];
   const shape = useMemo(() => (levels ? voiceShape(levels, bars) : []), [levels, bars]);
   const force = useMemo(() => (levels && chosen ? wordForce(chosen.lines, levels) : null), [levels, chosen]);
   const chrome = `transition-opacity duration-300 ${idle ? "opacity-0" : ""}`;
-  const status = loading ? (key || started ? "Mudando o tom…" : "Carregando…") : waitingSound ? "Ligando o som…" : null;
+  const status = loading ? (key || started ? "Mudando o tom…" : "Carregando…") : waitingMic ? "Esperando o microfone…" : waitingSound ? "Ligando o som…" : null;
   const cover = (!started || ended) && !panel;
   const failed = !loading && !levels;
+  const result = cover && ended && grade?.enough ? grade : null;
+
+  useEffect(() => {
+    if (result) remember(`best:${song.id}`, Math.max(best ?? 0, result.score));
+  }, [result, best, song.id]);
 
   return (
     <div
@@ -209,7 +234,7 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
           <ChevronLeft {...ICON} />
         </Link>
         {/* Antes de começar, o nome já está no meio da tela */}
-        <div className={`flex min-w-0 flex-1 items-center gap-3 transition-opacity duration-300 ${cover ? "opacity-0" : ""}`}>
+        <div className={`flex min-w-0 flex-1 items-center gap-3 transition-opacity duration-300 ${cover && !result ? "opacity-0" : ""}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {coverUrl && <img src={coverUrl} alt="" className="size-9 shrink-0 rounded-md object-cover" />}
           <div className="min-w-0 leading-5">
@@ -217,6 +242,13 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
             <p className="truncate text-sm text-soft">{names.artist}</p>
           </div>
         </div>
+        {/* Com poucas palavras a nota ainda pula demais para dizer alguma coisa */}
+        {grade && grade.measured >= 5 && !cover && (
+          <p className="text-soft tabular-nums sm:px-3">
+            <span className="max-sm:sr-only">Nota </span>
+            <span className="text-text">{grade.score}</span>
+          </p>
+        )}
         <button
           onClick={() => setPanel(!panel)}
           aria-expanded={panel}
@@ -229,9 +261,9 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
         </button>
       </header>
 
-      <div className="relative min-h-0 flex-1" onClick={() => !panel && !loading && !cover && toggle()}>
+      <div className={`relative min-h-0 flex-1 ${listening ? "judged" : ""}`} onClick={() => !panel && !loading && !cover && toggle()}>
         {chosen ? (
-          <LyricsView key={chosen.source} lines={chosen.lines} force={force} offset={offset} getTime={getTime} />
+          <LyricsView key={chosen.source} lines={chosen.lines} force={force} hits={grade?.words} offset={offset} getTime={getTime} />
         ) : (
           <div className="grid h-full place-content-center justify-items-center gap-2 px-6 text-center">
             <p className="text-2xl font-medium">{song.instrumental ? "Só instrumental" : "Sem letra"}</p>
@@ -243,23 +275,36 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
           </div>
         )}
 
+        {grade?.deaf && !cover && (
+          <p role="status" className="absolute inset-x-0 bottom-0 bg-bg px-6 py-3 text-center text-balance text-soft">
+            Não estou ouvindo você. Confira o microfone em Ajustes
+          </p>
+        )}
+
         {cover && (
           <div className="absolute inset-0 grid place-content-center justify-items-center bg-bg px-6 text-center">
-            {/* A voz da música atravessa a tela por trás da capa; ao cantar, ela vira a linha do tempo */}
-            <div className="relative mb-6 grid h-44 place-content-center short:mb-3 short:h-24">
-              <svg
-                viewBox={`0 0 ${shape.length || 1} 24`}
-                preserveAspectRatio="none"
-                className={`absolute left-1/2 h-full w-screen -translate-x-1/2 transition-opacity duration-500 ${shape.length ? "opacity-30" : "opacity-0"} ${coverUrl ? "voice-behind-cover" : ""}`}
-                aria-hidden
-              >
-                <path d={barsPath(shape)} stroke="var(--color-accent)" strokeWidth="0.4" />
-              </svg>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {coverUrl && <img src={coverUrl} alt="" className="relative size-44 rounded-xl object-cover short:size-24" />}
-            </div>
-            <p className="text-[28px] leading-9 font-medium text-balance">{names.title}</p>
-            <p className="mt-1 text-soft">{names.artist}</p>
+            {result ? (
+              <Result grade={result} best={best} shape={shape} />
+            ) : (
+              <>
+                {/* A voz da música atravessa a tela por trás da capa; ao cantar, ela vira a linha do tempo */}
+                <div className="relative mb-6 grid h-44 place-content-center short:mb-3 short:h-24">
+                  <svg
+                    viewBox={`0 0 ${shape.length || 1} 24`}
+                    preserveAspectRatio="none"
+                    className={`absolute left-1/2 h-full w-screen -translate-x-1/2 transition-opacity duration-500 ${shape.length ? "opacity-30" : "opacity-0"} ${coverUrl ? "voice-behind-cover" : ""}`}
+                    aria-hidden
+                  >
+                    <path d={barsPath(shape)} stroke="var(--color-accent)" strokeWidth="0.4" />
+                  </svg>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {coverUrl && <img src={coverUrl} alt="" className="relative size-44 rounded-xl object-cover short:size-24" />}
+                </div>
+                <p className="text-[28px] leading-9 font-medium text-balance">{names.title}</p>
+                <p className="mt-1 text-soft">{names.artist}</p>
+                {ended && listening && <p className="mt-4 text-balance text-soft">Para ganhar nota, cante pelo menos metade da música</p>}
+              </>
+            )}
             {error && (
               <p role="alert" className="mt-4 text-balance text-error">
                 {error}
@@ -274,6 +319,15 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
                   className="h-11 rounded-lg bg-accent px-6 font-medium text-bg transition-[background-color,opacity,transform] duration-150 hover:opacity-90 active:scale-[0.98]"
                 >
                   {failed ? "Tentar de novo" : ended ? "Cantar de novo" : "Cantar"}
+                </button>
+              )}
+              {!status && !failed && !ended && !song.instrumental && (
+                <button
+                  onClick={async () => (await openMicrophone(microphone)) && toggle()}
+                  className="flex h-11 items-center gap-2 rounded-lg px-4 text-soft transition-colors duration-150 hover:bg-raised hover:text-text"
+                >
+                  <Mic {...ICON} />
+                  Valendo nota
                 </button>
               )}
               {ended && (
@@ -301,7 +355,7 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
         <button onClick={toggle} disabled={!levels || loading} aria-label={playing ? "Pausar" : "Tocar"} className={`${ICON_BUTTON} text-text`}>
           {playing ? <Pause {...ICON} fill="currentColor" /> : <Play {...ICON} fill="currentColor" />}
         </button>
-        <Timeline shape={shape} getTime={getTime} getDuration={() => player.current?.duration ?? 0} onSeek={(t) => player.current?.seek(t)} />
+        <Timeline shape={shape} hits={listening && grade ? barHits(grade.hits, shape.length) : undefined} getTime={getTime} getDuration={() => player.current?.duration ?? 0} onSeek={(t) => player.current?.seek(t)} />
       </footer>
 
       {/* No celular o painel fica embaixo, para a letra continuar à vista */}
@@ -310,7 +364,7 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
           aria-label="Ajustes"
           className="absolute inset-x-0 bottom-0 z-20 h-[55dvh] overflow-y-auto border-t border-line bg-panel px-5 pb-6 sm:top-0 sm:left-auto sm:h-auto sm:w-[340px] sm:border-t-0 sm:border-l"
         >
-          <div className="flex h-16 items-center justify-between">
+          <div className="sticky top-0 z-10 -mx-5 flex h-16 items-center justify-between bg-panel px-5">
             <h2 className="font-medium">Ajustes</h2>
             <button autoFocus onClick={() => setPanel(false)} aria-label="Fechar" className={`${ICON_BUTTON} -mr-2.5`}>
               <X {...ICON} />
@@ -319,6 +373,25 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
 
           <Volume label="Música" value={volumes.instrumental} onChange={(instrumental) => changeVolumes({ ...volumes, instrumental })} />
           <Volume label="Voz guia" value={volumes.vocals} onChange={(vocals) => changeVolumes({ ...volumes, vocals })} />
+          {!song.instrumental && (
+            <label className="flex h-12 items-center justify-between gap-4">
+              Microfone
+              <select
+                disabled={waitingMic}
+                value={listening ? microphone : NO_MICROPHONE}
+                onChange={(e) => (e.target.value === NO_MICROPHONE ? stop() : void openMicrophone(e.target.value))}
+                className="h-9 w-44 truncate rounded-lg bg-raised px-2 text-soft outline-soft transition-colors duration-150 hover:text-text focus-visible:outline-2"
+              >
+                <option value={NO_MICROPHONE}>Desligado</option>
+                <option value="">Padrão</option>
+                {microphones.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <Stepper
             label="Tom"
             value={signed(key)}
@@ -338,7 +411,7 @@ export default function Stage(props: { song: Song; initialLyrics: Lyrics | null 
             />
           )}
 
-          <LyricsOptions songId={song.id} names={names} lyrics={lyrics} onNames={setNames} onLyrics={setLyrics} />
+          {!cloud && <LyricsOptions songId={song.id} names={names} lyrics={lyrics} onNames={setNames} onLyrics={setLyrics} />}
         </aside>
       )}
     </div>
@@ -383,13 +456,9 @@ function Stepper(props: { label: string; value: ReactNode; down: string; up: str
   );
 }
 
-/** Uma barra por ponto do desenho da voz, num quadro de 24 de altura. */
-const barsPath = (shape: number[]) =>
-  shape.map((level, i) => `M${i + 0.5} ${12 - Math.max(0.75, level * 12)}V${12 + Math.max(0.75, level * 12)}`).join("");
-
-/** Linha do tempo desenhada com o volume da voz: os vazios são os trechos sem canto. */
-function Timeline(props: { shape: number[]; getTime: () => number; getDuration: () => number; onSeek: (t: number) => void }) {
-  const { shape, getTime, getDuration, onSeek } = props;
+/** Linha do tempo desenhada com o volume da voz: os vazios são os trechos sem canto. Valendo nota, a cor marca os acertos. */
+function Timeline(props: { shape: number[]; hits?: boolean[]; getTime: () => number; getDuration: () => number; onSeek: (t: number) => void }) {
+  const { shape, hits, getTime, getDuration, onSeek } = props;
   const played = useRef<SVGRectElement>(null);
   const now = useRef<HTMLSpanElement>(null);
   const total = useRef<HTMLSpanElement>(null);
@@ -425,7 +494,8 @@ function Timeline(props: { shape: number[]; getTime: () => number; getDuration: 
             <rect ref={played} height="24" width="0" />
           </clipPath>
           <path d={bars} stroke="var(--color-text)" strokeOpacity="0.25" strokeWidth="0.4" />
-          <path d={bars} stroke="var(--color-accent)" strokeWidth="0.4" clipPath="url(#played)" />
+          <path d={bars} stroke={hits ? "var(--color-soft)" : "var(--color-accent)"} strokeWidth="0.4" clipPath="url(#played)" />
+          {hits && <path d={barsPath(shape, hits)} stroke="var(--color-accent)" strokeWidth="0.4" clipPath="url(#played)" />}
         </svg>
         <input
           ref={input}

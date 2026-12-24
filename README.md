@@ -31,6 +31,27 @@ O peso de cada palavra é a força da voz na gravação: fina e estreita onde o 
 | ← → | volta ou avança 5 segundos |
 | F | tela cheia |
 
+### Valendo nota
+
+"Valendo nota" liga o microfone. A cada 40 ms o app mede o tom de quem canta e o da voz original (`src/lib/pitch.ts`) e compara os dois (`src/lib/judge.ts`). A palavra passa em branco e ganha cor quando sai no tom. No fim, a nota vai de 0 a 100.
+
+- Qualquer oitava vale: cada um canta na altura da própria voz.
+- O atraso do microfone e do fone é descoberto sozinho e não tira ponto.
+- Falar, cantar outra música ou segurar uma nota só dá perto de 0. É preciso cantar pelo menos metade da música.
+- O som do microfone é medido na hora e descartado. Nada é gravado nem enviado.
+
+A nota é mais justa com fone de ouvido, porque o microfone não escuta a caixa de som. Com fone Bluetooth, escolha em "Ajustes" o microfone do computador: usar o do fone derruba a qualidade da música.
+
+## No site
+
+O app publicado na Vercel só canta. Separar a voz pede placa de vídeo, então as músicas continuam sendo preparadas no computador e são copiadas sozinhas para o Vercel Blob (`src/lib/publish.ts`) quando ficam prontas, mudam ou são apagadas. Se faltar internet, a cópia se completa na próxima vez que o app abrir.
+
+No site não dá para adicionar, apagar nem trocar a letra. O atraso da letra fica guardado em cada aparelho.
+
+- **Senha:** variável `SITE_PASSWORD` do projeto na Vercel. Depois de trocar, publique de novo; quem já tinha entrado precisa entrar outra vez.
+- **Publicar uma versão nova do app:** `vercel deploy --prod`
+- **Ligar outro computador:** `vercel link` e `vercel env pull .env.local`. Copie `data/songs` antes: o site passa a mostrar só as músicas que estão nesse computador.
+
 ## Se algo parar de funcionar
 
 - **Downloads do YouTube falhando:** o YouTube muda com frequência. Rode `pnpm run setup` depois de trocar `yt-dlp[default]` pela versão mais nova em `worker/requirements.txt`.

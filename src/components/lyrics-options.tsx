@@ -6,7 +6,7 @@ import { api, sendJson } from "@/lib/api";
 import type { Lyrics } from "@/lib/types";
 
 /** As notas vêm de worker/align.py: letra certa fica entre 0,3 e 0,5; letra de outra música, perto de 0,07. */
-const fit = (score: number) => (score >= 0.25 ? "Bate com a voz" : score >= 0.15 ? "Bate só em parte" : "Não bate com a voz");
+const misfit = (score: number) => (score >= 0.25 ? null : score >= 0.15 ? "Bate só em parte com a voz" : "Não bate com a voz");
 
 interface Names {
   title: string;
@@ -67,21 +67,21 @@ export default function LyricsOptions(props: {
       {found && (
         <ul className="mt-1">
           {lyrics.candidates.map((c, i) => (
-            <li key={c.source} className="flex h-14 items-center gap-3">
+            <li key={c.source} className="flex min-h-11 gap-3">
               <button
                 disabled={!!busy}
                 aria-pressed={i === lyrics.chosen}
                 onClick={() => i !== lyrics.chosen && send("choose", { choose: i })}
-                className="group flex h-full min-w-0 flex-1 items-center gap-3 text-left"
+                className="group flex min-w-0 flex-1 items-center gap-3 py-2 text-left"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-soft transition-colors duration-150 group-hover:text-text group-aria-pressed:text-text">{c.source}</span>
-                  <span className="block text-sm text-muted">{fit(c.score)}</span>
+                  {misfit(c.score) && <span className="block text-sm text-muted">{misfit(c.score)}</span>}
                 </span>
                 <Check size={18} strokeWidth={1.5} aria-hidden className="shrink-0 text-accent opacity-0 group-aria-pressed:opacity-100" />
               </button>
               {c.url && (
-                <a href={c.url} aria-label={`Abrir no ${c.source}`} target="_blank" rel="noreferrer" className="text-sm text-soft underline underline-offset-4 transition-colors duration-150 hover:text-text">
+                <a href={c.url} aria-label={`Abrir no ${c.source}`} target="_blank" rel="noreferrer" className="self-center text-sm text-soft underline underline-offset-4 transition-colors duration-150 hover:text-text">
                   Abrir
                 </a>
               )}
@@ -93,7 +93,7 @@ export default function LyricsOptions(props: {
       <Drawer title="Procurar pelo nome" open={!found}>
         <form onSubmit={search}>
           <label className="block text-sm text-soft">
-            Música
+            Nome
             <input required className={`${field} mt-1 text-text`} value={names.title} onChange={(e) => setNames({ ...names, title: e.target.value })} />
           </label>
           <label className="mt-3 block text-sm text-soft">

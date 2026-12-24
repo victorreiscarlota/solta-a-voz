@@ -74,17 +74,31 @@
   initial-value: 0%;
 }
 
+@property --ink {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
 /*
  * A assinatura do app: texto que ganha cor da esquerda para a direita. --fill diz o quanto já foi
  * pintado. No palco é a palavra sendo cantada; na lista, a música sendo preparada.
  */
 .paint {
-  background: linear-gradient(90deg, var(--color-accent) var(--fill), var(--color-muted) var(--fill));
+  --ink: var(--color-accent);
+  background: linear-gradient(90deg, var(--ink) var(--fill), var(--color-muted) var(--fill));
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
   /* dá espaço para acentos e descidas de letra dentro do recorte */
   padding-block: 0.12em;
+}
+/* Valendo nota, a cor é de quem acerta: a palavra passa em branco e só se pinta quando sai no tom. */
+.judged .paint {
+  transition: --ink 200ms;
+}
+.judged .paint:not([data-hit="true"]) {
+  --ink: var(--color-text);
 }
 .paint-title {
   margin-block: -0.12em; /* a linha fica da mesma altura das que já estão prontas */

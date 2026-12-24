@@ -29,6 +29,12 @@ export function voiceShape(levels: Float32Array, bars: number): number[] {
   return shape.map((v) => v / top);
 }
 
+/** Uma barra por ponto do desenho da voz, num quadro de 24 de altura. `only` escolhe quais aparecem. */
+export const barsPath = (shape: number[], only?: boolean[]) =>
+  shape
+    .map((level, i) => (only && !only[i] ? "" : `M${i + 0.5} ${12 - Math.max(0.75, level * 12)}V${12 + Math.max(0.75, level * 12)}`))
+    .join("");
+
 /**
  * Força com que cada palavra é cantada, de 0 a 1, comparada com o resto da mesma música. Os 10% mais
  * fracos valem 0 e os 5% mais fortes valem 1, para um grito isolado não achatar todo o resto.

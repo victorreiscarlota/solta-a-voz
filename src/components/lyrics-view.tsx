@@ -23,8 +23,15 @@ function lineAt(lines: Line[], time: number) {
 
 const hasPause = (lines: Line[], i: number) => lines[i].start - (i ? lines[i - 1].end : 0) >= LONG_PAUSE;
 
-export default function LyricsView(props: { lines: Line[]; force: number[][] | null; offset: number; getTime: () => number }) {
-  const { lines, force, offset, getTime } = props;
+export default function LyricsView(props: {
+  lines: Line[];
+  force: number[][] | null;
+  /** Valendo nota: quais palavras saíram no tom */
+  hits?: (boolean | null)[][];
+  offset: number;
+  getTime: () => number;
+}) {
+  const { lines, force, hits, offset, getTime } = props;
   const [active, setActive] = useState(-1);
   const [shift, setShift] = useState(0);
   const box = useRef<HTMLDivElement>(null);
@@ -102,7 +109,7 @@ export default function LyricsView(props: { lines: Line[]; force: number[][] | n
             )}
             {line.words.map((word, j) => (
               <span key={j}>
-                <span className="paint" style={letterStyle(force?.[i][j] ?? 0.5)}>
+                <span className="paint" data-hit={hits?.[i]?.[j] ?? undefined} style={letterStyle(force?.[i][j] ?? 0.5)}>
                   {word.text}
                 </span>{" "}
               </span>

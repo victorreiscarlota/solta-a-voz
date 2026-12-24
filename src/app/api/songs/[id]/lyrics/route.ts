@@ -1,4 +1,5 @@
 import { fail } from "@/lib/http";
+import { publishSoon } from "@/lib/publish";
 import { applyCustomLyrics, searchLyricsAgain } from "@/lib/queue";
 import { getSong, readLyrics, writeLyrics } from "@/lib/store";
 
@@ -12,6 +13,7 @@ export async function PUT(request: Request, ctx: RouteContext<"/api/songs/[id]/l
       if (!lyrics?.candidates[body.choose]) return fail("Essa letra não existe mais.", 404);
       const updated = { ...lyrics, chosen: body.choose };
       await writeLyrics(song.id, updated);
+      publishSoon();
       return Response.json(updated);
     }
     if (typeof body.text === "string" && body.text.trim()) {

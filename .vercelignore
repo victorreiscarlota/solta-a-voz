@@ -1,0 +1,9 @@
+.git
+.next
+.vercel
+.env*
+node_modules
+data
+worker
+bin
+src/components/image.png
