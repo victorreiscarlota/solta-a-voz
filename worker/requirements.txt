@@ -1,0 +1,12 @@
+# Separação de voz / instrumental
+demucs==4.1.0
+soundfile
+# Alinhamento da letra com a voz (MMS_FA) e transcrição de último recurso
+faster-whisper==1.2.1
+unidecode
+# Download e metadados
+yt-dlp[default]
+mutagen
+requests
+beautifulsoup4
+rapidfuzz
