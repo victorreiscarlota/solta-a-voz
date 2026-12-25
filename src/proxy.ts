@@ -11,7 +11,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/entrar", request.url));
   }
   if (!["GET", "HEAD"].includes(request.method) || pathname === "/api/search") {
-    return Response.json({ error: "Isso só dá para fazer no computador." }, { status: 403 });
+    return Response.json({ error: "Isso só dá para fazer no app instalado no seu computador, em localhost:3000." }, { status: 403 });
   }
   return NextResponse.next();
 }

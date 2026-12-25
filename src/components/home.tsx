@@ -170,7 +170,11 @@ export default function Home({ initialSongs, cloud }: { initialSongs: Song[]; cl
 
       {cloud && (
         <p className="mt-6 text-sm text-balance text-muted">
-          {songs.length ? "Para adicionar músicas, abra o app no computador" : "Nenhuma música por aqui. Prepare a primeira no computador"}
+          {!songs.length && "Nenhuma música por aqui. "}
+          Músicas novas entram pelo app instalado no seu computador, em{" "}
+          <a href="http://localhost:3000" className="text-soft underline underline-offset-4 transition-colors duration-150 hover:text-text">
+            localhost:3000
+          </a>
         </p>
       )}
 

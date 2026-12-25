@@ -6,4 +6,4 @@ node_modules
 data
 worker
 bin
-src/components/image.png
+image.png
